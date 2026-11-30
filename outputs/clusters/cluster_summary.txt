@@ -1,0 +1,33 @@
+================================================================================
+TACTICAL CLUSTER ANALYSIS SUMMARY
+================================================================================
+
+Clustering Algorithm:        KMEANS
+Total Clips Clustered:       120
+Active Clusters Formed:      4
+
+--- CLUSTER_0 ---
+  Clips count:               26 (21.7%)
+  Within-Cluster Cosine Sim: 0.8962
+  Mean Distance to Centroid: 1.1526
+  Top Representative Clips:  metrica_game1_clip_023, metrica_game1_clip_034, metrica_game1_clip_014, metrica_game2_clip_033, metrica_game2_clip_034
+
+--- CLUSTER_1 ---
+  Clips count:               31 (25.8%)
+  Within-Cluster Cosine Sim: 0.8808
+  Mean Distance to Centroid: 0.9992
+  Top Representative Clips:  metrica_game2_clip_052, metrica_game2_clip_054, metrica_game1_clip_032, metrica_game2_clip_015, metrica_game1_clip_058
+
+--- CLUSTER_2 ---
+  Clips count:               29 (24.2%)
+  Within-Cluster Cosine Sim: 0.9152
+  Mean Distance to Centroid: 0.9338
+  Top Representative Clips:  metrica_game1_clip_001, metrica_game1_clip_022, metrica_game1_clip_024, metrica_game1_clip_049, metrica_game2_clip_030
+
+--- CLUSTER_3 ---
+  Clips count:               34 (28.3%)
+  Within-Cluster Cosine Sim: 0.8710
+  Mean Distance to Centroid: 1.1204
+  Top Representative Clips:  metrica_game2_clip_059, metrica_game2_clip_055, metrica_game1_clip_060, metrica_game1_clip_033, metrica_game1_clip_028
+
+================================================================================

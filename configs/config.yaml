@@ -1,0 +1,99 @@
+# ==============================================================================
+# Automated Football Tactical Analysis - Master Configuration
+# Target: Real-World Professional Football Tracking (Metrica Sports Open Data)
+# ==============================================================================
+
+experiment:
+  name: "football_dynamic_gnn_real_world"
+  seed: 42
+  device: "auto" # 'cpu', 'cuda', or 'auto'
+
+dataset:
+  # Path to real-world tracking dataset (CSV or JSON)
+  data_dir: "data/raw"
+  file_format: "csv"
+  file_path: "data/raw/real_metrica_tracking.csv"
+
+  # Standard column mapping matching real-world tracking schema
+  column_mapping:
+    match_id: "match_id"
+    clip_id: "clip_id"
+    timestamp: "timestamp"
+    player_id: "player_id"
+    team_id: "team_id"
+    x: "x"
+    y: "y"
+    player_role: "player_role"
+    jersey_number: "jersey_number"
+    ball_x: "ball_x"
+    ball_y: "ball_y"
+    possession_team: "possession_team"
+
+  # Pitch coordinates: Metrica optical tracking is normalized to [0.0, 1.0]
+  pitch:
+    x_min: 0.0
+    x_max: 1.0
+    y_min: 0.0
+    y_max: 1.0
+    normalize_to_unit: false
+
+  # Preprocessing rules
+  preprocessing:
+    drop_na_coords: true
+    max_velocity_threshold: 12.5 # m/s
+    calculate_acceleration: true
+    min_clip_frames: 10
+    output_dir: "data/processed"
+
+graph:
+  construction_method: "knn" # 'knn' or 'distance'
+  knn_k: 5
+  distance_threshold: 0.25 # normalized distance units
+  edge_weight_type: "gaussian" # 'gaussian' or 'inverse'
+  gaussian_sigma: 0.15 # kernel bandwidth
+  include_ball_features: true
+  output_dir: "data/processed/graphs"
+
+model:
+  gnn_type: "GAT" # 'GAT' or 'GraphSAGE'
+  node_in_dim: 7 # [norm_x, norm_y, vx, vy, speed, team_encoded, dist_to_ball]
+  edge_in_dim: 6 # [dist, dx, dy, dvx, dvy, same_team]
+  gnn_hidden_dim: 64
+  gnn_num_layers: 2
+  gnn_heads: 4
+  gnn_dropout: 0.1
+  pooling_type: "attention" # 'attention' or 'mean'
+  temporal_type: "GRU"
+  temporal_hidden_dim: 128
+  temporal_num_layers: 2
+  temporal_dropout: 0.1
+  temporal_bidirectional: false
+  projection_hidden_dim: 128
+  embedding_dim: 64
+
+training:
+  batch_size: 16
+  epochs: 30
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  temperature: 0.1 # NT-Xent temperature
+  train_ratio: 0.8 # split by match_id to strictly prevent leakage
+  patience: 10
+  checkpoint_dir: "outputs/checkpoints"
+  augmentations:
+    coord_noise_std: 0.015
+    feature_mask_prob: 0.10
+    temporal_subsample_ratio: 0.85
+    timestamp_drop_prob: 0.05
+
+clustering:
+  algorithm: "kmeans" # 'kmeans' or 'dbscan'
+  num_clusters: 4
+  dbscan_eps: 0.6
+  dbscan_min_samples: 3
+  embeddings_dir: "outputs/embeddings"
+  clusters_dir: "outputs/clusters"
+
+evaluation:
+  plots_dir: "outputs/plots"
+  reports_dir: "outputs/reports"

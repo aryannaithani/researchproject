@@ -1,0 +1,12 @@
+{
+  "unsupervised_metrics": {
+    "silhouette_score": 0.3118,
+    "davies_bouldin_index": 1.0176,
+    "calinski_harabasz_index": 71.2988,
+    "valid_clusters": 4
+  },
+  "external_validation_metrics (optional test-only)": {
+    "adjusted_rand_index": 0.0,
+    "normalized_mutual_info": 0.0
+  }
+}

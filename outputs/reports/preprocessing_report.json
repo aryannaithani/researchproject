@@ -1,0 +1,43 @@
+{
+  "initial_raw_records": 55440,
+  "initial_matches": 2,
+  "initial_clips": 120,
+  "initial_unique_players": 23,
+  "missing_values_before_clean": {
+    "match_id": 0,
+    "clip_id": 0,
+    "timestamp": 0,
+    "player_id": 0,
+    "team_id": 0,
+    "x": 0,
+    "y": 0,
+    "player_role": 0,
+    "jersey_number": 0,
+    "ball_x": 21450,
+    "ball_y": 21450,
+    "possession_team": 0
+  },
+  "invalid_records_removed": 0,
+  "clips_dropped_short_length": 0,
+  "excessive_speed_clipped_records": 0,
+  "final_valid_records": 55440,
+  "final_matches": 2,
+  "final_clips": 120,
+  "final_unique_players": 23,
+  "final_unique_timestamps": 21,
+  "velocity_stats": {
+    "mean_speed": 0.019996143240831512,
+    "max_speed": 0.3706321984967037,
+    "std_speed": 0.016563389717547436
+  },
+  "coordinate_bounds": {
+    "raw_x_min": -0.01408,
+    "raw_x_max": 1.05,
+    "raw_y_min": -0.05,
+    "raw_y_max": 1.03117,
+    "norm_x_min": -0.01408,
+    "norm_x_max": 1.05,
+    "norm_y_min": -0.05,
+    "norm_y_max": 1.03117
+  }
+}

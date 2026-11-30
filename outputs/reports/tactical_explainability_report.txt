@@ -1,0 +1,19 @@
+==========================================================================================
+TACTICAL INTERPRETATION & CLUSTER SPATIAL COMPARISON
+==========================================================================================
+
+Comparative Spatial & Kinematic Profile Across Learned Clusters:
+------------------------------------------------------------------------------------------
+Cluster      | Clips  | Speed(m/s)  | Opp Dist(m)  | Team A Spread (X)  | Inter-Team Dist(m)
+------------------------------------------------------------------------------------------
+cluster_0    | 26     | 0.02        | 0.09         | 0.54               | 0.13              
+cluster_1    | 31     | 0.02        | 0.10         | 0.62               | 0.13              
+cluster_2    | 29     | 0.03        | 0.10         | 0.60               | 0.13              
+cluster_3    | 34     | 0.01        | 0.10         | 0.54               | 0.13              
+------------------------------------------------------------------------------------------
+
+Interpretation Notes:
+  - Opponent Distance indicates defensive compactness/pressure intensity.
+  - Speed reflects transition velocity (e.g. counter-attacks vs static positional play).
+  - Longitudinal & lateral spreads indicate spatial compactness and width.
+==========================================================================================

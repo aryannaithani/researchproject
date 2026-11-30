@@ -1,0 +1,28 @@
+================================================================================
+FOOTBALL TRACKING DATA PREPROCESSING REPORT
+================================================================================
+
+Initial Raw Records:             55440
+Initial Matches:                 2
+Initial Clips:                   120
+Initial Unique Players:          23
+Invalid Records Removed:         0
+Clips Dropped (< min frames):    0
+
+Final Valid Records:             55440
+Final Matches:                   2
+Final Clips:                     120
+Final Unique Players:            23
+Total Unique Timestamps:         21
+
+Speed Statistics (m/s):
+  Mean Speed:                    0.020
+  Max Speed:                     0.371
+  Std Speed:                     0.017
+
+Coordinate Bounds:
+  Raw X: [-0.01, 1.05]
+  Raw Y: [-0.05, 1.03]
+  Norm X: [-0.014, 1.050]
+  Norm Y: [-0.050, 1.031]
+================================================================================
