@@ -12,37 +12,182 @@ networks for structured set-piece situations (e.g., TacticAI for corner kicks),
 spatial-temporal transformer attention over player coordinates (e.g.,
 Tactiformer), and segment-level motif discovery (e.g., StratGaze).
 
-The objective of this project is to build and experimentally evaluate an
-end-to-end, reproducible, unsupervised pipeline for open-play tactical analysis
-that explicitly models changing player-to-player relationships as sequences of
-dynamic graphs. Specifically, rather than relying on manually annotated tactical
-labels—which are scarce, expensive, and often subjective—the proposed system:
-  (1) transforms multi-player tracking trajectories into timestamped spatial
-      interaction graphs G_t = (V_t, E_t),
-  (2) encodes spatial configurations via Graph Attention Networks (GATv2) and
-      attention-based graph pooling,
-  (3) models temporal evolution across snapshots via a Gated Recurrent Unit
-      (GRU) with temporal self-attention,
-  (4) learns compact clip-level tactical representations through self-supervised
-      contrastive learning (NT-Xent loss) using tactical-preserving graph
-      augmentations, and
-  (5) groups clips via unsupervised clustering (K-Means / DBSCAN) accompanied by
-      quantitative cluster validation, geometric spatial explainability, and
-      animated pitch visualizations for qualitative domain inspection.
+A primary practical bottleneck in football analytics research is that high-
+frequency optical player-tracking data from commercial providers is often
+proprietary and restricted to select benchmark releases. To bridge raw match
+footage and graph-based tactical representation learning, this project develops
+a unified, modular two-stage framework:
+  - Stage A — Computer Vision Tracking & Analytics Extraction (cv_pipeline/):
+    A two-pass video processing pipeline that detects and tracks players,
+    goalkeepers, referees, and the ball from broadcast or tactical camera video,
+    estimates per-frame pixel-to-pitch homographies, clusters teams visually,
+    computes physical match analytics (ball interpolation, possession, speed,
+    distance, pitch heatmaps), and exports standardized 25-column Metrica-style
+    tracking CSV files.
+  - Stage B — Dynamic Graph Representation Learning & Unsupervised Clustering
+    (src/, scripts/): An end-to-end spatiotemporal graph pipeline that:
+      (1) transforms structured multi-player tracking trajectories into
+          timestamped spatial interaction graphs G_t = (V_t, E_t),
+      (2) encodes spatial configurations via Graph Attention Networks (GATv2)
+          and attention-based graph pooling,
+      (3) models temporal evolution across snapshots via a Gated Recurrent Unit
+          (GRU) with temporal self-attention,
+      (4) learns compact clip-level tactical representations through
+          self-supervised contrastive learning (NT-Xent loss) using
+          tactical-preserving graph augmentations, and
+      (5) groups clips via unsupervised clustering (K-Means / DBSCAN)
+          accompanied by quantitative cluster validation, geometric spatial
+          explainability, and animated pitch visualizations for qualitative
+          domain inspection.
 
-In keeping with rigorous empirical practice, the framework makes no a priori
-claims of superiority over existing baselines and avoids assigning unverified
-semantic labels (e.g., "high press", "counter-attack") automatically to
-discovered clusters.
+To preserve empirical rigor, the quantitative ST-GNN training and clustering
+experiments reported in Sections 3–7 are evaluated on the standardized real-world
+Metrica Sports Open Data benchmark corpus, while the computer vision pipeline in
+Section 2 provides a verified video-to-CSV acquisition front-end for custom
+match footage. Across all stages, the framework makes no a priori claims of
+superiority over existing baselines and avoids assigning unverified semantic
+labels (e.g., "high press", "counter-attack") automatically to discovered
+clusters.
 
 
-2. DATASET ACQUISITION AND PREPROCESSING
+2. UPSTREAM COMPUTER VISION TRACKING AND ANALYTICS PIPELINE (cv_pipeline)
 --------------------------------------------------------------------------------
-2.1 Real-World Tracking Data Ingestion
-To ensure empirical validity, all synthetic data generators were removed from the
-pipeline, and experiments were conducted exclusively on real-world professional
-match tracking data from the Metrica Sports Open Data repository (Sample Game 1
-and Sample Game 2). Native Metrica optical tracking files record 25 Hz (0.04 s
+2.1 Two-Pass Architecture and Artifact Caching
+Video-based multi-object detection, keypoint estimation, and transformer-based
+appearance embedding are computationally expensive compared to downstream
+geometric projection and kinematic analytics. Accordingly, cv_pipeline/
+(orchestrated via cv_pipeline/pipeline.py and cv_pipeline/config.py) separates
+execution into two distinct passes backed by a persistent disk cache:
+  - Pass 1 (Model Inference & Stub Generation): Runs object detection,
+    multi-object tracking, pitch keypoint estimation, and team classification on
+    every video frame, persisting compact NumPy dictionary arrays ("stubs") as
+    compressed .npz archives (StubCache in cv_pipeline/io/stub_cache.py) and
+    fitted team classifiers as pickled objects. Cache filenames incorporate an
+    8-character SHA-1 digest of the source video path, model identifiers, and
+    sampling flags so changing any upstream parameter invalidates stale stubs
+    automatically.
+  - Pass 2 (Lightweight Analytics, Projection & Export): Operates exclusively on
+    cached Pass-1 stubs without re-running neural inference, enabling rapid
+    iteration over smoothing windows, ball interpolation, homography refinement,
+    possession thresholds, visualization overlays, and CSV export intervals.
+
+2.2 Pass 1: Detection, Tracking, Team Assignment, and Keypoint Homography
+Pass 1 extracts four primary tracking artifacts from raw RGB video frames
+(cv_pipeline/tracking/):
+  1. Player, Goalkeeper, Referee, and Ball Detection & Tracking:
+     Frame-level object detection uses a pretrained Roboflow detection model
+     (football-players-detection-3zvbc/20, confidence threshold = 0.3) covering
+     four object classes: ball (class 0), goalkeeper (class 1), outfield player
+     (class 2), and referee (class 3). Non-ball detections undergo class-agnostic
+     non-maximum suppression (NMS threshold = 0.5) and are linked across frames
+     using ByteTrack (supervision.ByteTrack) to assign persistent tracker_id
+     identifiers (PlayerTracker). Ball detections are extracted independently
+     with bounding boxes padded by 10 pixels (BallTracker) to preserve small-
+     object visibility. A single-pass CombinedTracker (--fast-pass1) runs the
+     detector once per frame to emit both players and ball stubs in half the
+     inference time.
+  2. Unsupervised Appearance-Based Team Classification (TeamAssigner):
+     To partition players into two competing teams without jersey-color hard-
+     coding, player bounding boxes are cropped at a sampling stride (default
+     stride = 30 frames) to fit TeamClassifier (sports.common.team), which
+     extracts SigLIP visual embeddings, projects them via UMAP, and clusters
+     them into two team identities (0 and 1) via K-Means. Two assignment modes
+     are supported: full per-frame crop classification (assign) and a fast
+     track-level majority-voting mode (assign_fast) that classifies up to
+     max_samples_per_track = 8 evenly spaced crops per tracker_id. On each
+     frame, goalkeepers are assigned to the nearer outfield team centroid in
+     bottom-center pixel coordinates (resolve_goalkeepers_team_id), while
+     referees remain labeled -1 and are excluded from downstream team and
+     graph export.
+  3. Pitch Keypoint Detection & Dynamic Homography (PitchTracker):
+     A field keypoint detector (football-field-detection-f07vi/14, confidence
+     threshold = 0.3) localizes canonical pitch landmarks on each frame.
+     Keypoints exceeding keypoint_confidence = 0.5 are paired with template pitch
+     vertices from SoccerPitchConfiguration (default pitch dimensions 12000 cm
+     x 7000 cm, i.e., 120 m x 70 m). Whenever at least MIN_KEYPOINTS = 4 valid
+     correspondences exist, ViewTransformer estimates the 3 x 3 pixel-to-pitch
+     homography matrix H_t; otherwise frame t is flagged invalid. For fixed
+     tactical cameras (--static-camera), the pipeline samples static_samples =
+     15 evenly spaced frames and applies the element-wise median homography
+     across the clip; otherwise per-frame or strided estimation (pitch_stride)
+     is used.
+
+2.3 Pass 2: Homography Refinement, Smoothing, and Ball Interpolation
+Raw frame-by-frame detections and homographies exhibit high-frequency jitter and
+occasional dropouts under motion blur or occlusion. Pass 2 applies sequential
+signal conditioning (cv_pipeline/geometry/):
+  1. Causal Homography Smoothing (HomographySmoother): Each valid homography H_t
+     is replaced by the element-wise mean over the trailing window of valid
+     matrices (homography_window = 5), leaving invalid frames unmarked so
+     optional gap-filling can still identify them.
+  2. Sparse Optical-Flow Camera Motion Refinement (CameraMotionEstimator):
+     When enabled (--camera-motion), global frame-to-frame camera motion is
+     estimated using Shi-Tomasi corners (maxCorners = 100, qualityLevel = 0.01,
+     minDistance = 30) tracked via pyramidal Lucas-Kanade optical flow
+     (21 x 21 window, 3 pyramid levels) and RANSAC partial affine estimation
+     (reprojection threshold = 3.0 px, minimum 10 tracked features). For any
+     frame t lacking >= 4 pitch keypoints, the homography is approximated by
+     composing the most recent valid homography H_{last_valid} with the inverse
+     of the accumulated inter-frame affine transforms:
+       H_t approx= H_{last_valid} * (A_t * A_{t-1} * ... * A_{last_valid+1})^-1
+     Valid keypoint homographies are preserved unmodified. When optical-flow
+     refinement is disabled under strided estimation (pitch_stride > 1),
+     missing frames fall back to nearest-valid homography forward-fill.
+  3. Gated Ball Trajectory Interpolation (BallInterpolator): Selects the
+     highest-confidence ball bounding box per frame, extracts its bottom-center
+     pixel coordinate, and fills missing detections via linear or cubic-spline
+     interpolation strictly across gaps whose length satisfies <= max_gap = 30
+     frames, with no extrapolation outside the first and last valid detections.
+  4. Metric Projection & NaN-Aware Track Smoothing (homography.py, TrackSmoother):
+     Player bottom-center pixel coordinates and dense ball tracks are projected
+     to pitch centimetres via H_t. Prior to computing physical analytics, both
+     per-tracker player trajectories and the ball track undergo a NaN-aware
+     trailing moving average (position_window = 5) implemented via masked prefix
+     sums, after which coordinates are scaled to metres (cm / 100).
+
+2.4 Metric Analytics, Visual Overlays, and Standardized CSV Export
+From smoothed metric trajectories in metres, Pass 2 computes match-level
+analytics and exports data compatible with the downstream ST-GNN pipeline:
+  - Ball-Player Assignment & Possession (cv_pipeline/analytics/possession.py):
+    On each frame, PlayerBallAssigner assigns possession to the nearest non-
+    referee player within max_distance_m = 2.0 m of the ball. PossessionEstimator
+    aggregates both overall match percentages and a causal sliding-window
+    possession series (default window_seconds = 10.0 s).
+  - Instantaneous Speed & Distance Covered (speed_distance.py):
+    SpeedDistanceEstimator computes frame-to-frame Euclidean displacement per
+    tracker_id, converts to km/h and m/s, clamps physically implausible
+    identity-switch spikes above max_speed_kmh = 40.0 km/h, smooths speed with
+    a 5-frame NaN-aware trailing moving average, and accumulates total distance
+    covered in metres.
+  - Annotated Video & Pitch Heatmaps (cv_pipeline/visualization/):
+    Renderer draws team-colored player ellipses, tracker IDs, live speed and
+    distance readouts, filled vs. hollow markers distinguishing detected from
+    interpolated ball positions, and a sliding-window possession HUD.
+    HeatmapVisualizer accumulates metric player and ball coordinates onto a
+    scaled pitch canvas (scale = 0.1, padding = 50 px), applies Gaussian blur
+    (sigma = 15.0), and overlays JET colormaps (opacity = 0.6) for Team A,
+    Team B, all players, goalkeepers, the ball, and individual tracker IDs.
+  - 25-Column Metrica-Compatible CSV Export (cv_pipeline/io/csv_exporter.py):
+    CsvExporter normalizes pitch coordinates by configured pitch dimensions into
+    [0, 1]^2, resolves cluster labels {0, 1} to "Home" and "Away" (either via
+    explicit --home-team or automatically assigning the team with smaller mean
+    longitudinal x-coordinate as Home), subsamples frames at configurable
+    interval sample_dt = 0.48 s (selecting frames 0, 12, 24, ... at 25 fps,
+    matching Metrica-scale temporal sampling), and computes finite-difference
+    velocities (velocity_x, velocity_y, speed), accelerations (acceleration_x,
+    acceleration_y, acceleration_mag), team_encoded (Away=0, Home=1), and
+    Euclidean dist_to_ball. The resulting 25-column CSV matches the exact schema
+    expected by the downstream ST-GNN loader (Section 3.2).
+
+
+3. BENCHMARK DATASET ACQUISITION AND PREPROCESSING
+--------------------------------------------------------------------------------
+3.1 Real-World Tracking Data Ingestion
+To ensure empirical validity for representation learning and clustering
+experiments, all synthetic data generators were removed from the pipeline, and
+ST-GNN experiments were conducted exclusively on real-world professional match
+tracking data from the Metrica Sports Open Data repository (Sample Game 1 and
+Sample Game 2). Native Metrica optical tracking files record 25 Hz (0.04 s
 interval) normalized pitch coordinates in [0, 1]^2 for both Home and Away
 teams alongside ball coordinates, structured in a three-row hierarchical wide
 CSV header (Team, Jersey Number, Coordinate Type).
@@ -64,10 +209,12 @@ following steps:
     jersey numbers 11 and 25), jersey_number, ball_x, ball_y, and
     possession_team.
 
-2.2 Validation, Normalization, and Kinematic Feature Extraction
+3.2 Validation, Normalization, and Kinematic Feature Extraction
 The ingestion and preprocessing pipeline (src/data/loader.py and
 src/data/preprocessing.py) provides schema-agnostic CSV/JSON loading via
-configurable column mappings and enforces the following preprocessing protocol:
+configurable column mappings (accepting both Metrica-derived CSVs and CV
+pipeline exports from Section 2.4) and enforces the following preprocessing
+protocol:
   1. Schema & Type Validation: Numeric fields (timestamp, x, y, ball_x, ball_y)
      are coerced, rows with missing required values or negative timestamps are
      removed, and identifiers (match_id, clip_id, player_id, team_id) are
@@ -76,8 +223,9 @@ configurable column mappings and enforces the following preprocessing protocol:
      player_id, timestamp) to preserve player identity continuity across frames.
   3. Coordinate System Handling: Configurable min-max normalization to [0, 1]
      is supported for metric-scale pitch datasets; because Metrica tracking
-     coordinates are already pitch-normalized to [0, 1], normalization is
-     disabled (normalize_to_unit: false) to preserve native coordinates.
+     coordinates (and CsvExporter outputs from Section 2.4) are already pitch-
+     normalized to [0, 1], normalization is disabled (normalize_to_unit: false)
+     to preserve native coordinates.
   4. Finite-Difference Kinematics: For consecutive observations of the same
      player within a clip, instantaneous velocities are computed as:
        v_x(t) = (x_t - x_{t-1}) / delta_t,   v_y(t) = (y_t - y_{t-1}) / delta_t
@@ -94,7 +242,7 @@ configurable column mappings and enforces the following preprocessing protocol:
      (defaulting to 0.0 on untracked ball frames). Clips shorter than
      min_clip_frames = 10 timestamps are filtered out.
 
-2.3 Empirical Corpus Summary (Metrica Sports)
+3.3 Empirical Corpus Summary (Metrica Sports)
 Executing preprocessing on the acquired Metrica dataset produced:
   - Matches: 2 (metrica_game1 and metrica_game2)
   - Clips: 120 active-play clips (60 per match, 0 clips dropped)
@@ -111,7 +259,7 @@ Executing preprocessing on the acquired Metrica dataset produced:
     Mean speed = 0.020, Std = 0.017, Max = 0.371 (normalized units/s).
 
 
-3. DYNAMIC GRAPH CONSTRUCTION
+4. DYNAMIC GRAPH CONSTRUCTION
 --------------------------------------------------------------------------------
 Independent of the downstream neural architecture, each preprocessed football
 clip C is converted into a temporal sequence of static spatial graph snapshots
@@ -119,14 +267,14 @@ clip C is converted into a temporal sequence of static spatial graph snapshots
 inter-player geometry at timestamp t (src/graph/graph_builder.py and
 src/graph/graph_utils.py).
 
-3.1 Node Representation (V_t)
+4.1 Node Representation (V_t)
 Each detected player i at timestamp t forms a node v_i in V_t (|V_t| = N_t = 22
 in the Metrica corpus). The node feature matrix X_t in R^{N_t x 7} concatenates
 positional, kinematic, team-membership, and ball-context descriptors:
   x_i(t) = [ norm_x_i(t), norm_y_i(t), v_{x,i}(t), v_{y,i}(t),
              speed_i(t), team_encoded_i, dist_to_ball_i(t) ]^T
 
-3.2 Dynamic Edge Topology (E_t)
+4.2 Dynamic Edge Topology (E_t)
 Player interaction topology is recomputed independently at every timestamp t
 without self-loops. Two configurable edge construction modes are implemented:
   - K-Nearest-Neighbour Graph (default, k = 5): For each player u, full
@@ -138,7 +286,7 @@ without self-loops. Two configurable edge construction modes are implemented:
   - Distance-Threshold Graph (alternative): Connects all ordered player pairs
     (u, v) with u != v satisfying d_uv <= r (configurable radius r = 0.25).
 
-3.3 Edge Attributes and Proximity Weighting
+4.3 Edge Attributes and Proximity Weighting
 For every directed edge (u -> v) in E_t, a 6-dimensional relational edge feature
 vector e_uv(t) in R^6 is constructed:
   e_uv(t) = [ d_uv, (x_v - x_u), (y_v - y_u), (v_{x,v} - v_{x,u}),
@@ -155,13 +303,13 @@ Data snapshots (120 clips x 21 timestamps, 22 nodes and 110 directed edges per
 snapshot), stored in data/processed/graphs/graph_dataset.pt.
 
 
-4. SPATIOTEMPORAL GRAPH NEURAL NETWORK (ST-GNN) ARCHITECTURE
+5. SPATIOTEMPORAL GRAPH NEURAL NETWORK (ST-GNN) ARCHITECTURE
 --------------------------------------------------------------------------------
 To extract fixed-dimensional tactical representations from variable-size graph
 sequences, we implemented a four-stage neural architecture (SpatioTemporalGNN in
 src/models/stgnn.py) comprising 219,650 total trainable parameters:
 
-4.1 Stage 1: Spatial Graph Encoder (10,624 parameters)
+5.1 Stage 1: Spatial Graph Encoder (10,624 parameters)
 Each snapshot G_t = (X_t, E_t, e_attr_t) is processed independently by a
 two-layer Graph Attention Network v2 (GATv2Conv, src/models/spatial_encoder.py),
 configured with hidden dimension d_g = 64, H = 4 attention heads (16 output
@@ -173,7 +321,7 @@ followed by LayerNorm, ELU activation, and dropout, producing player-level node
 embeddings H_t in R^{N_t x 64}. (A two-layer GraphSAGE encoder with ReLU is also
 implemented as a configurable architectural alternative.)
 
-4.2 Stage 2: Attention-Based Graph-Level Pooling (2,113 parameters)
+5.2 Stage 2: Attention-Based Graph-Level Pooling (2,113 parameters)
 To obtain a permutation-invariant snapshot representation z_t in R^64 regardless
 of the number of players N_t, player embeddings H_t = {h_1, ..., h_{N_t}} are
 aggregated via learned soft attention (GraphPooling in
@@ -183,7 +331,7 @@ src/models/temporal_encoder.py):
   z_t = sum_{i=1}^{N_t} alpha_i * h_i
 (Mean pooling across nodes is supported as a non-parametric alternative.)
 
-4.3 Stage 3: Temporal Sequence Encoder (181,889 parameters)
+5.3 Stage 3: Temporal Sequence Encoder (181,889 parameters)
 The chronological sequence of frame embeddings [z_1, z_2, ..., z_T] in
 R^{1 x T x 64} is passed through a two-layer unidirectional Gated Recurrent Unit
 (TemporalGRUEncoder) with hidden dimension d_h = 128 and inter-layer dropout
@@ -194,7 +342,7 @@ clip-level representation z_clip in R^128. This enables the encoder to weight
 salient moments (e.g., key transitions or pressing triggers) across the 10-second
 window.
 
-4.4 Stage 4: Contrastive Projection Head (25,024 parameters)
+5.4 Stage 4: Contrastive Projection Head (25,024 parameters)
 During self-supervised training, z_clip is mapped through a two-layer MLP
 projection head (ProjectionHead in src/models/projection_head.py):
   Linear(128 -> 128) -> LayerNorm -> ReLU -> Linear(128 -> 64)
@@ -204,9 +352,9 @@ optimization is performed in the projected space z_proj, whereas downstream
 clustering operates on the richer pre-projection representation z_clip in R^128.
 
 
-5. SELF-SUPERVISED CONTRASTIVE TRAINING PROTOCOL
+6. SELF-SUPERVISED CONTRASTIVE TRAINING PROTOCOL
 --------------------------------------------------------------------------------
-5.1 Leakage-Free Match-Level Data Splitting
+6.1 Leakage-Free Match-Level Data Splitting
 To ensure the encoder learns generalizable tactical structures rather than
 memorizing match-specific team calibrations or temporal overlap between adjacent
 clips, clips are partitioned strictly by match_id (split_by_match in
@@ -215,7 +363,7 @@ at least one match guaranteed for validation when >= 2 matches exist):
   - Training Set: metrica_game2 (60 clips)
   - Validation Set: metrica_game1 (60 clips, completely unseen during updates)
 
-5.2 Tactical-Preserving Graph Augmentations
+6.2 Tactical-Preserving Graph Augmentations
 At each training step, two stochastic views (V_1, V_2) are generated for every
 clip by TacticalGraphAugmentor (src/training/augmentations.py). Augmentations
 are explicitly designed to preserve player identities, team affiliations, and
@@ -232,7 +380,7 @@ and temporal variations:
   - Timestamp Dropout: Random deletion of individual snapshots with probability
     p = 0.05 (preserving a minimum sequence length).
 
-5.3 Contrastive Objective and Optimization
+6.3 Contrastive Objective and Optimization
 Given a mini-batch of B = 16 clips and their 2B projected view embeddings
 {z_i, z_j}, training minimizes the Normalized Temperature-scaled Cross-Entropy
 (NT-Xent) loss (src/training/contrastive_loss.py) with temperature tau = 0.1.
@@ -244,7 +392,7 @@ Optimization used AdamW (learning rate 10^-3, weight decay 10^-4), gradient norm
 clipping at 1.0, maximum 30 epochs, and early stopping with patience = 10 on
 validation NT-Xent loss (STGNNTrainer in src/training/trainer.py).
 
-5.4 Training Dynamics Observed
+6.4 Training Dynamics Observed
 Training executed for 23 epochs prior to early stopping:
   - Epoch 01: Train Loss = 2.4716 | Val Loss = 1.7053
   - Epoch 13 (Best Checkpoint, best_model.pt): Train Loss = 0.6168 |
@@ -255,9 +403,9 @@ The substantial reduction in validation loss on the completely unseen match
 transfer across distinct matches.
 
 
-6. UNSUPERVISED CLUSTERING, EXPLAINABILITY, AND VISUALIZATION
+7. UNSUPERVISED CLUSTERING, EXPLAINABILITY, AND VISUALIZATION
 --------------------------------------------------------------------------------
-6.1 Embedding Extraction and Clustering
+7.1 Embedding Extraction and Clustering
 Using the Epoch 13 best checkpoint, all 120 clips from both matches were encoded
 into 128-dimensional z_clip embeddings (outputs/embeddings/clip_embeddings.npy).
 Unsupervised partitioning was performed using K-Means (K = 4, n_init = 10,
@@ -266,7 +414,7 @@ density-based exploration). For each cluster, the module computes clip counts,
 within-cluster cosine similarity to the cluster centroid, mean Euclidean distance
 to centroid, and the top-5 representative clips nearest to the centroid.
 
-6.2 Intrinsic Validation Metrics and Cross-Match Distribution
+7.2 Intrinsic Validation Metrics and Cross-Match Distribution
 Evaluating the 4 K-Means clusters on the 128-D clip embeddings yielded:
   - Silhouette Score: 0.3118
   - Davies-Bouldin Index: 1.0176
@@ -288,7 +436,7 @@ clustering is not driven by single-match artifacts:
   - Cluster 3: 34 clips (28.3%) — 26 Game 1,  8 Game 2 | CosSim: 0.8710 |
     Centroid Dist: 1.1204 | Top Rep: metrica_game2_clip_059
 
-6.3 Quantitative Spatial Explainability Across Clusters
+7.3 Quantitative Spatial Explainability Across Clusters
 To ground latent cluster assignments in observable pitch geometry without
 imposing arbitrary semantic labels, TacticalExplainer
 (src/evaluation/tactical_explainability.py) computes aggregate kinematic and
@@ -310,7 +458,7 @@ spread (0.60 / 0.76), whereas Cluster 3 reflects slower-tempo, more compact
 arrangements (speed 0.013, Team A spread 0.54 / 0.62), and Cluster 0 captures
 tighter nearest-opponent proximity (0.090).
 
-6.4 Visualization and Animated Cluster Inspection
+7.4 Visualization and Animated Cluster Inspection
 To support qualitative tactical validation, the evaluation and animation modules
 (src/evaluation/visualisation.py and scripts/animate_clusters.py) produce:
   - Training/validation contrastive loss curves (outputs/plots/loss_curve.png),
@@ -326,42 +474,60 @@ To support qualitative tactical validation, the evaluation and animation modules
     interaction edges across the full 10-second sequence.
 
 
-7. SOFTWARE VERIFICATION AND REPRODUCIBILITY
+8. SOFTWARE VERIFICATION AND REPRODUCIBILITY
 --------------------------------------------------------------------------------
-The pipeline is organized as modular, YAML-configured Python packages
-(configs/config.yaml, main.py, src/, scripts/) with deterministic random seed
-control (seed = 42 across Python, NumPy, and PyTorch) and automated reporting.
-A unit test suite (tests/) comprising 13 tests across four modules
-(test_preprocessing.py, test_graph_builder.py, test_models.py, and
-test_clustering_metrics.py) verifies schema loading, finite-difference
-kinematics, k-NN and distance graph construction, ST-GNN tensor dimensions, and
-clustering metric calculations (13 passed via pytest).
+The repository separates upstream video extraction (cv_pipeline/) and
+downstream dynamic graph representation learning (src/, scripts/,
+configs/config.yaml, main.py) into modular Python packages with deterministic
+seed control (seed = 42 across Python, NumPy, and PyTorch for the ST-GNN
+pipeline) and automated reporting.
+
+An automated pytest suite comprising 15 tests across five modules verifies both
+stages end-to-end (15 passed):
+  - cv_pipeline/tests/test_csv_pipeline.py (2 tests): Validates exact 25-column
+    CsvExporter formatting, finite-difference kinematics against a reference
+    Metrica sample slice (t = 0.0, 0.48, 0.96 s), and full Pass-2 execution
+    combining BallInterpolator, homography projection, PossessionEstimator,
+    SpeedDistanceEstimator, and CSV export.
+  - tests/ (13 tests across test_preprocessing.py, test_graph_builder.py,
+    test_models.py, and test_clustering_metrics.py): Verifies schema loading,
+    finite-difference kinematics, k-NN and distance graph construction, ST-GNN
+    tensor dimensions, NT-Xent loss computation, and clustering metrics.
 
 
-8. METHODOLOGICAL LIMITATIONS AND FUTURE EXTENSIONS
+9. METHODOLOGICAL LIMITATIONS AND FUTURE EXTENSIONS
 --------------------------------------------------------------------------------
 Several bounded limitations characterize the current implementation and inform
 subsequent research iterations:
-  1. Two-Match Sample Size: While match-based splitting strictly prevents
+  1. Upstream CV Inference Dependencies & Broadcast Constraints: Pass 1 of
+     cv_pipeline/ relies on external Roboflow inference APIs and heavy vision
+     dependencies (inference-gpu, supervision, sports) and was unit-tested at
+     the Pass-2 boundary via synthetic stub tensors rather than benchmarked on
+     large multi-match video corpora. Broadcast camera cuts, heavy occlusion,
+     and incomplete pitch keypoint visibility (< 4 keypoints) can degrade
+     monocular homography accuracy relative to commercial optical tracking.
+  2. End-to-End Video-to-GNN Validation: Although CsvExporter generates exact
+     25-column normalized CSVs matching the ST-GNN loader schema, the ST-GNN
+     training and clustering results in Sections 6–7 were evaluated solely on
+     Metrica optical tracking. Quantifying representation stability under
+     noisy CV-extracted trajectories versus ground-truth optical tracking is a
+     natural next experiment.
+  3. Two-Match Sample Size: While match-based splitting strictly prevents
      intra-match leakage, training on one match (60 clips) and validating on one
      match (60 clips) limits tactical diversity. Expanding ingestion to
      additional public tracking datasets (e.g., Metrica Sample Game 3 in EPTS
      format or SkillCorner Open Data) will strengthen generalization analysis.
-  2. Homogeneous Player-Only Graph Nodes: Ball proximity enters as a scalar node
+  4. Homogeneous Player-Only Graph Nodes: Ball proximity enters as a scalar node
      feature (dist_to_ball), and untracked ball frames default to 0.0. Modelling
      the ball as a distinct heterogeneous node with dedicated player-ball edges
      (and attaching ball coordinates directly to Data snapshots for animated
      overlay) would capture ball-carrier context more explicitly.
-  3. Unscaled Coordinate Units in Downstream Summaries: When operating on
-     [0, 1]-normalized Metrica data, kinematic bounds and TacticalExplainer
-     summaries remain in normalized pitch units rather than metric meters
-     (105 m x 68 m). Rescaling normalized outputs by standard pitch dimensions
-     would aid direct physical interpretation.
-  4. Finite-Difference Kinematics: Velocities and accelerations rely on raw
-     backward differences at 2.0 Hz without Savitzky-Golay or Kalman smoothing,
-     which may introduce sensitivity to optical tracking jitter at higher
-     sampling rates.
-  5. Baseline Comparisons & Expert Annotation: Quantitative comparisons against
+  5. Unscaled Coordinate Units in Downstream Summaries: When operating on
+     [0, 1]-normalized data, kinematic bounds and TacticalExplainer summaries
+     remain in normalized pitch units rather than metric meters (105 m x 68 m
+     or 120 m x 70 m). Rescaling normalized outputs by stadium dimensions would
+     aid direct physical interpretation.
+  6. Baseline Comparisons & Expert Annotation: Quantitative comparisons against
      static-graph, pooling-only, or transformer baselines (e.g., Tactiformer)
      and qualitative tactical labelling by domain analysts using the generated
      GIF animations remain as the next validation phase.

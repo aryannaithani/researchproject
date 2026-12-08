@@ -198,6 +198,18 @@ All figures below come from the unified pipeline run saved in `outputs/` on the 
 researchproject/
 ├── configs/
 │   └── config.yaml                         # Master pipeline & hyperparameter config
+├── cv_pipeline/                            # Broadcast/tactical video -> Metrica CSV extraction pipeline
+│   ├── tracking/                           # Pass 1: player/ball/pitch trackers & SigLIP team assigner
+│   ├── geometry/                           # Homography, camera motion, ball interpolation & smoothing
+│   ├── analytics/                          # Metric possession & speed/distance estimation
+│   ├── io/                                 # Stub cache & 25-column Metrica-style CSV exporter
+│   ├── visualization/                      # Annotated video renderer & pitch occupancy heatmaps
+│   ├── notebooks/                          # Reference Colab notebook (football_ai.ipynb)
+│   ├── tests/                              # Pass-2 & CSV pipeline tests
+│   ├── config.py                           # Environment-configurable CV pipeline settings
+│   ├── pipeline.py                         # Two-pass orchestration & CLI parser
+│   ├── main.py                             # Standalone CLI entrypoint
+│   └── README.md                           # CV pipeline documentation
 ├── data/
 │   ├── raw/
 │   │   └── real_metrica_tracking.csv       # Standardized Metrica tracking dataset
